@@ -117,6 +117,8 @@ def hop(side=None, by_key=True):
     if by_key: key(side)
     else: sh(f"input tap {WIDE // 4 if side == LEFT else WIDE * 3 // 4} {HIGH // 2}")
     w = log.wait("hop", 6, t); check(w is not None and int(w[1]) == side, f"a press on the {'left' if side == LEFT else 'right'} is taken: {w}")
+    # (The side of the pad after it is told in a line of its own, after this one: it is waited for, so that the next press does not go by the old one.)
+    if w[2] != "SPLASH": check(log.wait("next", 6, t) is not None, "the side of the next pad is told after a hop")
     return w[2], int(w[3]), int(w[4]), int(w[5])
 
 adb("install", "-r", DEBUG); log = Log(); WIDE, HIGH = (int(v) for v in re.search(r"(\d+)x(\d+)", sh("wm size")).groups())
@@ -124,7 +126,7 @@ g = start(fresh=True); shot("1-start"); log.take()
 check(g["score"] == 0 and g["flies"] == 0 and named(HINT, g["xml"]) and g["sides"] is not None and len(g["sides"]) == 5, f"a new pond: no points, the next five pads told ({g['sides']})")
 check(len(log.keys) == 2 and log.said("next") and ahead() == g["sides"][0] and not log.said("bar") and saved() is None, "two keys are laid out, the log tells the side of the next pad as the screen does, and nothing is written down yet")
 RULES = find("놀이 방법", g["xml"])
-tap(RULES); check(lambda: named("개구리가 연잎을 밟고", starts=True), "the rules open"); shot("2-rules"); sh("input keyevent 4"); check(lambda: named(HINT), "back closes them")
+tap(RULES); check(lambda: named("개구리가 연잎을 밟고", starts=True), "the rules open"); shot("2-rules"); sh("input keyevent 4"); check(lambda: (lambda x: named(HINT, x) and not named("개구리가 연잎을 밟고", x, starts=True))(screen()), "back closes them")
 tap(find("소리 끄기")); check(lambda: named("소리 켜기"), "the sound can be turned off")
 g = start(); check(named("소리 켜기", g["xml"]), "and stays off"); tap(find("소리 켜기")); check(lambda: named("소리 끄기"), "and on again")
 time.sleep(2); check(not log.said("bar") and not log.said("hop"), "nothing runs before the first hop")
@@ -143,13 +145,13 @@ shot("3-hopping")
 
 # Out of sight time stands still, and it waits to be sent on when the pond is back.
 home = time.time(); sh("input keyevent 3"); away = time.time(); time.sleep(5); back = time.time(); sh(f"am start -W -n {PKG}/com.jeiel85.poljjak.ui.MainActivity"); time.sleep(2.5)
-during = [w for t, w in log.all if w[0] in ("bar", "over") and t > away + 1.5]; check(not during and log.said("held", home), f"nothing runs while the pond is out of sight, nor when it is back ({during[:3]})")
+log.take(); during = [w for t, w in log.all if w[0] in ("bar", "over") and t > away + 1.5]; check(not during and log.said("held", home), f"nothing runs while the pond is out of sight, nor when it is back ({during[:3]})")
 g = lake(); shot("4-waiting")
 check(g is not None and named(ON, g["xml"]) and g["score"] == 25 + 3 * flies and g["flies"] == flies and g["sides"][0] == ahead(), f"it waits where it was: {g and g['score']} points on the screen, pad 25 and {flies} fireflies in the log")
 t = time.time(); what, pad, left, flies = hop(); check(log.said("goes", t) and what != "SPLASH" and pad == 26, "a press sends it on, and is a hop")
 # The rules hold it too.
 t = time.time(); tap(RULES); check(log.wait("held", 6, t) is not None, "opening the rules holds it"); check(lambda: named("개구리가 연잎을 밟고", starts=True), "the rules open in the middle of a round"); opened = time.time(); time.sleep(4)
-check(not log.said("bar", opened) and not log.said("over", t0), "nothing runs behind the rules"); sh("input keyevent 4"); check(lambda: named(ON), "and it waits when they are closed")
+check(not log.said("bar", opened) and not log.said("over", t0), "nothing runs behind the rules"); sh("input keyevent 4"); check(lambda: (lambda x: named(ON, x) and not named("개구리가 연잎을 밟고", x, starts=True))(screen()), "and it waits when they are closed")
 
 # The other side is the water: the round is over, counted and written down.
 wrong = -ahead(); t = time.time(); what, pad, left, flies = hop(wrong); over = log.wait("over", 5, t); score = pad + 3 * flies

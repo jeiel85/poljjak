@@ -12,8 +12,6 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -40,6 +38,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.changedToDown
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -69,6 +68,8 @@ class MainActivity : ComponentActivity() {
     private val kept by lazy { getSharedPreferences("play", Context.MODE_PRIVATE) }
     /** Whether the pond is in front: time stands still while it is not. */
     private var awake by mutableStateOf(false)
+    private var resumed = false
+    private var focused = false
     /**
      * In a build that can be debugged, what happens on the pond is also written to the log (tag "poljjak"), for tools/play.py: while a round runs
      * the screen changes all the time and a screen-reader dump cannot be taken, so the script reads this instead.
@@ -88,8 +89,10 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
-    override fun onResume() { super.onResume(); awake = true }
-    override fun onPause() { awake = false; super.onPause() }
+    override fun onResume() { super.onResume(); resumed = true; awake = focused }
+    override fun onPause() { resumed = false; awake = false; super.onPause() }
+    // (The notification shade and the like cover the pond without a pause: they only take the window's focus.)
+    override fun onWindowFocusChanged(hasFocus: Boolean) { super.onWindowFocusChanged(hasFocus); focused = hasFocus; awake = resumed && focused }
     override fun onDestroy() { sound.release(); super.onDestroy() }
 }
 
@@ -139,7 +142,8 @@ fun Lake(best: Best, sound: Sounds, soundOn: Boolean, setSound: () -> Unit, save
 
     // (The pond is not something Compose watches: whatever changes what is shown as words counts `beat` up, and it is read here, after it.)
     val p = beat.let { pond }
-    val over = p.over; val began = p.began; val score = p.score
+    // (What a description for a screen reader says is taken here as a value: one that reads it through the pond, which stays the same object, is never made again.)
+    val over = p.over; val began = p.began; val score = p.score; val flies = p.flies
     val still = sheet != "" || !awake || frozen || (over && shown)
 
     fun hold() { if (pond.began && !pond.over && !held) { held = true; tell?.invoke("held") } }
@@ -194,7 +198,8 @@ fun Lake(best: Best, sound: Sounds, soundOn: Boolean, setSound: () -> Unit, save
         val haze = with(LocalDensity.current) { WindowInsets.safeDrawing.getTop(this) + 132.dp.toPx() }
         Canvas(
             Modifier.fillMaxSize().semantics { contentDescription = if (over) "연못" else "연못. 다음 연잎: $ahead" }
-                .pointerInput(Unit) { awaitEachGesture { val down = awaitFirstDown(); down.consume(); press(if (down.position.x < size.width / 2f) LEFT else RIGHT) } },
+                // (Every finger that comes down is a press of its own, also while another is still down: two thumbs taking turns overlap.)
+                .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { c -> if (c.changedToDown()) { c.consume(); press(if (c.position.x < size.width / 2f) LEFT else RIGHT) } } } },
         ) {
             pond(art, pond, Look(eye, ((clock - hopAt) / AIR).coerceIn(0f, 1f), if (pond.over) ((clock - overAt - (if (pond.cause == WATER) AIR else 0f)) / (END - AIR)).coerceIn(0f, 1f) else 0f, clock, caughtOn, ((clock - caughtAt) / .5f).coerceIn(0f, 1f)), haze)
         }
@@ -206,8 +211,8 @@ fun Lake(best: Best, sound: Sounds, soundOn: Boolean, setSound: () -> Unit, save
                         Text("$score", Modifier.clearAndSetSemantics { }, fontSize = if (low) 28.sp else 34.sp, fontWeight = FontWeight.Bold, color = PALE, maxLines = 1)
                         Text("점", Modifier.padding(start = 3.dp, bottom = 5.dp).clearAndSetSemantics { }, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = PALE.copy(alpha = .85f), maxLines = 1)
                     }
-                    Row(Modifier.padding(start = 14.dp).semantics(mergeDescendants = true) { contentDescription = "반딧불이 ${p.flies}마리" }, verticalAlignment = Alignment.CenterVertically) {
-                        Image(art.fly, null, Modifier.size(26.dp)); Text("${p.flies}", Modifier.padding(start = 4.dp).clearAndSetSemantics { }, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = PALE, maxLines = 1)
+                    Row(Modifier.padding(start = 14.dp).semantics(mergeDescendants = true) { contentDescription = "반딧불이 ${flies}마리" }, verticalAlignment = Alignment.CenterVertically) {
+                        Image(art.fly, null, Modifier.size(26.dp)); Text("$flies", Modifier.padding(start = 4.dp).clearAndSetSemantics { }, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = PALE, maxLines = 1)
                     }
                     if (best.rounds > 0) Text("최고 ${best.most}", Modifier.weight(1f).padding(start = 14.dp), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = PALE.copy(alpha = .8f), maxLines = 1) else Spacer(Modifier.weight(1f))
                     Round(Icons.AutoMirrored.Outlined.HelpOutline, "놀이 방법") { sheet = "rules" }
@@ -223,7 +228,7 @@ fun Lake(best: Best, sound: Sounds, soundOn: Boolean, setSound: () -> Unit, save
             /** A side to press, shown where a thumb is. The pond under it takes the same press, so this only says so and gives a screen reader something to press. */
             @Composable fun Key(to: Int, modifier: Modifier) = Canvas(
                 modifier.size(if (low) 64.dp else 76.dp).told("key $to").clip(RoundedCornerShape(22.dp)).background(PANEL.copy(alpha = .82f))
-                    .pointerInput(to) { awaitEachGesture { awaitFirstDown(requireUnconsumed = false).consume(); press(to); do { val e = awaitPointerEvent(); e.changes.forEach { it.consume() } } while (e.changes.any { it.pressed }) } }
+                    .pointerInput(to) { awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { c -> if (c.changedToDown()) press(to); c.consume() } } }
                     .semantics { contentDescription = "${SIDE.getValue(to)} 위로"; role = Role.Button; onClick { press(to); true } },
             ) {
                 val r = minOf(size.width, size.height) * .2f; val c = Offset(size.width / 2, size.height / 2)

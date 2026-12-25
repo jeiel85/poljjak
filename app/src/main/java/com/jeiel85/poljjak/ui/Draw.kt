@@ -86,7 +86,8 @@ fun DrawScope.pond(art: Art, p: Pond, look: Look, haze: Float) {
     // The frog: sitting on its pad, in the air between two pads, or on its way into the water.
     val wide = lane * 1.2f; val feet = Offset(0f, lane * .1f); val e = look.hopped.coerceIn(0f, 1f); val arc = Offset(0f, -sin(PI.toFloat() * e) * lay.row * 1.15f)
     if (wet) {
-        val water = Offset(lay.x(p.wet.toFloat()), lay.y(p.at + 1f, look.eye)); val at = lerp(spot(p.at), water, e) + arc
+        // (Beside the outermost lane the water is off the screen on a narrow one: the frog comes down where it can still be seen.)
+        val water = Offset(lay.x(p.wet.toFloat()).coerceIn(lane * .6f, size.width - lane * .6f), lay.y(p.at + 1f, look.eye)); val at = lerp(spot(p.at), water, e) + arc
         if (e >= 1f) rings(water, lane, look.ended)
         put(art.jump, at + feet + Offset(0f, lane * .5f * look.ended), wide * 1.02f * (1f - .25f * look.ended), alpha = 1f - look.ended * 1.3f)
     } else if (sunk) {
